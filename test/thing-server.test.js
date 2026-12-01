@@ -164,6 +164,72 @@ describe('ThingServer', () => {
     });
   });
 
+  describe('GET /properties (SSE)', () => {
+    it('should stream changes to all observable properties as named JSON events', async () => {
+      const response = await fetch(baseUrl + '/properties', {
+        headers: { Accept: 'text/event-stream' },
+      });
+
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type'), /^text\/event-stream/);
+      assert.equal(response.headers.get('cache-control'), 'no-cache');
+
+      const reader = response.body.getReader();
+      const nextEvent = reader.read();
+      await server.thing.emitPropertyChange('on', false);
+
+      const { value, done } = await nextEvent;
+      assert.equal(done, false);
+      const event = new TextDecoder().decode(value);
+      assert.match(event, /^event: on\ndata: false\nid: .+\n\n$/);
+      await reader.cancel();
+    });
+
+    it('should return 406 when no readable property is observable', async () => {
+      const unobservableServer = new ThingServer(
+        new Thing({
+          title: 'Unobservable Thing',
+          properties: {
+            status: { type: 'string' },
+            token: { type: 'string', writeOnly: true, observable: true },
+          },
+        }),
+      );
+      await new Promise((resolve) => {
+        unobservableServer.server = unobservableServer.app.listen(0, resolve);
+      });
+
+      try {
+        const response = await fetch(
+          `http://localhost:${unobservableServer.server.address().port}/properties`,
+          { headers: { Accept: 'text/event-stream' } },
+        );
+        assert.equal(response.status, 406);
+      } finally {
+        unobservableServer.stop();
+      }
+    });
+
+    it('should return 404 when the Thing has no properties', async () => {
+      const emptyServer = new ThingServer(
+        new Thing({ title: 'No Properties' }),
+      );
+      await new Promise((resolve) => {
+        emptyServer.server = emptyServer.app.listen(0, resolve);
+      });
+
+      try {
+        const response = await fetch(
+          `http://localhost:${emptyServer.server.address().port}/properties`,
+          { headers: { Accept: 'text/event-stream' } },
+        );
+        assert.equal(response.status, 404);
+      } finally {
+        emptyServer.stop();
+      }
+    });
+  });
+
   describe('GET /properties/:invalidname', () => {
     it('should return 404 for an invalid property name', async () => {
       const response = await fetch(baseUrl + '/properties/foo');

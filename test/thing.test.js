@@ -83,6 +83,12 @@ describe('Thing', () => {
             href: 'properties',
             op: ['readallproperties', 'writemultipleproperties'],
           },
+          {
+            href: 'properties',
+            op: ['observeallproperties', 'unobserveallproperties'],
+            contentType: 'application/json',
+            subprotocol: 'sse',
+          },
           { href: 'actions', op: 'queryallactions' },
         ],
       });
@@ -98,6 +104,25 @@ describe('Thing', () => {
       assert.deepEqual(td.forms, [
         { href: 'properties', op: ['readallproperties'] },
       ]);
+    });
+
+    it('should omit observeallproperties when no readable property is observable', () => {
+      const thing = new Thing({
+        title: 'Unobservable Thing',
+        properties: {
+          status: { type: 'string' },
+          token: { type: 'string', writeOnly: true, observable: true },
+        },
+      });
+
+      const td = thing.getThingDescription();
+      assert.equal(
+        td.forms.some(
+          (form) =>
+            Array.isArray(form.op) && form.op.includes('observeallproperties'),
+        ),
+        false,
+      );
     });
   });
 

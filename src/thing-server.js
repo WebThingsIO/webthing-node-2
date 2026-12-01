@@ -156,10 +156,62 @@ class ThingServer {
       /**
        * Read All Properties
        *
-       * @param {Request} _request
+       * @param {Request} request
        * @param {Response} response
        */
-      async (_request, response) => {
+      async (request, response) => {
+        const requestedEventStream =
+          request.accepts('text/event-stream') &&
+          !request.accepts('application/json');
+
+        if (requestedEventStream) {
+          if (this.thing.properties.size === 0) {
+            response.status(404).send();
+            return;
+          }
+
+          const observableProperties = new Set(
+            [...this.thing.properties]
+              .filter(
+                ([, property]) =>
+                  property.observable === true && property.writeOnly !== true,
+              )
+              .map(([name]) => name),
+          );
+          if (observableProperties.size === 0) {
+            response.status(406).send();
+            return;
+          }
+
+          response.status(200);
+          response.set({
+            'Content-Type': 'text/event-stream',
+            'Cache-Control': 'no-cache',
+            Connection: 'keep-alive',
+          });
+
+          /**
+           * @param {string} name The name of the Property that changed.
+           * @param {any} value The new value of the changed Property.
+           * @param {string} eventId Event ID in date-time format.
+           */
+          const onPropertyChanged = (name, value, eventId) => {
+            if (!observableProperties.has(name) || response.writableEnded) {
+              return;
+            }
+            response.write(
+              `event: ${name}\ndata: ${JSON.stringify(value)}\nid: ${eventId}\n\n`,
+            );
+          };
+
+          this.thing.on('propertyChanged', onPropertyChanged);
+          response.on('close', () => {
+            this.thing.off('propertyChanged', onPropertyChanged);
+          });
+          response.flushHeaders();
+          return;
+        }
+
         if (this.thing.properties.size === 0) {
           response.status(404).send();
           return;
