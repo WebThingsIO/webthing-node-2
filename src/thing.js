@@ -362,6 +362,19 @@ class Thing extends EventEmitter {
         propertyOperations.push('writemultipleproperties');
       }
       thingDescription.forms = [{ href: 'properties', op: propertyOperations }];
+      if (
+        [...this.properties.values()].some(
+          (property) =>
+            property.observable === true && property.writeOnly !== true,
+        )
+      ) {
+        thingDescription.forms.push({
+          href: 'properties',
+          op: ['observeallproperties', 'unobserveallproperties'],
+          contentType: 'application/json',
+          subprotocol: 'sse',
+        });
+      }
     }
     // If actions are defined then add an actions member
     if (Object.keys(actions).length > 0) {
