@@ -62,7 +62,7 @@ class ActionAffordance extends InteractionAffordance {
   outputSchema;
 
   /**
-   * Create a new Action.
+   * Create a new Action Affordance.
    *
    * @param {string} name The name of the ActionAffordance from its
    *   key in an actions Map.
@@ -409,7 +409,7 @@ class ActionAffordance extends InteractionAffordance {
     /** @type {Array<Form>} */
     metadata.forms = [];
     const invokeActionForm = {
-      href: `actions/${this.name}`,
+      href: `actions/${encodeURIComponent(this.name)}`,
       op: 'invokeaction',
     };
     metadata.forms.push(invokeActionForm);

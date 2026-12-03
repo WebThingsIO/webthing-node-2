@@ -24,6 +24,12 @@ describe('Thing', () => {
         },
       },
     },
+    events: {
+      overheated: {
+        title: 'Overheated',
+        data: { type: 'number' },
+      },
+    },
   };
 
   describe('constructor', () => {
@@ -76,6 +82,20 @@ describe('Thing', () => {
                 count: { type: 'integer' },
               },
             },
+          },
+        },
+        events: {
+          overheated: {
+            title: 'Overheated',
+            data: { type: 'number' },
+            forms: [
+              {
+                href: 'events/overheated',
+                op: ['subscribeevent', 'unsubscribeevent'],
+                contentType: 'application/json',
+                subprotocol: 'sse',
+              },
+            ],
           },
         },
         forms: [
@@ -293,6 +313,32 @@ describe('Thing', () => {
       );
       await assert.rejects(
         () => thing.emitPropertyChange('secret', true),
+        /InternalError/,
+      );
+    });
+  });
+
+  describe('emitEvent', () => {
+    it('should emit event data with a unique timestamp identifier', () => {
+      const thing = new Thing(partialTD);
+      const emitted = [];
+      thing.on('eventEmitted', (...args) => emitted.push(args));
+
+      thing.emitEvent('overheated', 90);
+      thing.emitEvent('overheated', 91);
+
+      assert.equal(emitted[0][0], 'overheated');
+      assert.equal(emitted[0][1], 90);
+      assert.match(emitted[0][2], /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+      assert.notEqual(emitted[0][2], emitted[1][2]);
+    });
+
+    it('should reject unknown events and data that does not match the schema', () => {
+      const thing = new Thing(partialTD);
+
+      assert.throws(() => thing.emitEvent('missing', 90), /NotFoundError/);
+      assert.throws(
+        () => thing.emitEvent('overheated', 'hot'),
         /InternalError/,
       );
     });

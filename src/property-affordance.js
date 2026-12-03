@@ -71,7 +71,7 @@ class PropertyAffordance extends InteractionAffordance {
   valueSchema;
 
   /**
-   * Create a new Property.
+   * Create a new Property Affordance.
    *
    * @param {string} name The name of the PropertyAffordance from its
    *   key in a properties Map.
@@ -359,7 +359,7 @@ class PropertyAffordance extends InteractionAffordance {
 
     if (this.writeOnly !== true && this.observable === true) {
       metadata.forms.push({
-        href: `properties/${this.name}`,
+        href: `properties/${encodeURIComponent(this.name)}`,
         op: ['observeproperty', 'unobserveproperty'],
         contentType: 'application/json',
         subprotocol: 'sse',

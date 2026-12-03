@@ -36,6 +36,13 @@ describe('ThingServer', () => {
         synchronous: false,
       },
     },
+    events: {
+      overheated: {
+        title: 'Overheated',
+        data: { type: 'number' },
+      },
+      reset: {},
+    },
   };
 
   let server;
@@ -117,6 +124,57 @@ describe('ThingServer', () => {
       assert.strictEqual(response.status, 200);
       const value = await response.json();
       assert.strictEqual(value, true);
+    });
+  });
+
+  describe('GET /events/:name (SSE)', () => {
+    it('should stream named event data as JSON and stop on disconnect', async () => {
+      const response = await fetch(baseUrl + '/events/overheated', {
+        headers: { Accept: 'text/event-stream' },
+      });
+
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type'), /^text\/event-stream/);
+      assert.equal(response.headers.get('cache-control'), 'no-cache');
+
+      const reader = response.body.getReader();
+      const nextEvent = reader.read();
+      server.thing.emitEvent('overheated', 90);
+      const { value, done } = await nextEvent;
+      assert.equal(done, false);
+      assert.match(
+        new TextDecoder().decode(value),
+        /^event: overheated\ndata: 90\nid: .+\n\n$/,
+      );
+      await reader.cancel();
+    });
+
+    it('should omit data for events without a payload', async () => {
+      const response = await fetch(baseUrl + '/events/reset', {
+        headers: { Accept: 'text/event-stream' },
+      });
+      const reader = response.body.getReader();
+      const nextEvent = reader.read();
+      server.thing.emitEvent('reset');
+      const { value } = await nextEvent;
+
+      assert.match(
+        new TextDecoder().decode(value),
+        /^event: reset\nid: .+\n\n$/,
+      );
+      await reader.cancel();
+    });
+
+    it('should reject unknown events and requests without SSE Accept', async () => {
+      const unknownResponse = await fetch(baseUrl + '/events/missing', {
+        headers: { Accept: 'text/event-stream' },
+      });
+      const unsupportedResponse = await fetch(baseUrl + '/events/overheated', {
+        headers: { Accept: 'application/json' },
+      });
+
+      assert.equal(unknownResponse.status, 404);
+      assert.equal(unsupportedResponse.status, 406);
     });
   });
 
