@@ -1,10 +1,11 @@
 import ValidationError from './validation-error.js';
 import PropertyAffordance from './property-affordance.js';
 import ActionAffordance from './action-affordance.js';
+import EventAffordance from './event-affordance.js';
 import { EventEmitter } from 'node:events';
 /** @import {SecurityScheme, PartialPropertyDescription, PropertyDescription,
  *    PartialActionDescription, ActionDescription, PartialThingDescription,
- *    ThingDescription, ActionStatus} from "./types.js"
+ *    PartialEventDescription, EventDescription, ThingDescription, ActionStatus} from "./types.js"
  */
 
 /**
@@ -38,7 +39,14 @@ class Thing extends EventEmitter {
    */
   actions = new Map();
 
+  /**
+   * @type {Map<string, EventAffordance>}
+   */
+  events = new Map();
+
   #lastPropertyChangeTimestamp = 0;
+
+  #lastEventTimestamp = 0;
 
   /**
    * @type {Record<string, SecurityScheme>}
@@ -98,6 +106,13 @@ class Thing extends EventEmitter {
     // Parse actions member
     try {
       this.#parseActionsMember(partialTD.actions);
+    } catch (error) {
+      validationError.merge(error);
+    }
+
+    // Parse events member
+    try {
+      this.#parseEventsMember(partialTD.events);
     } catch (error) {
       validationError.merge(error);
     }
@@ -285,6 +300,31 @@ class Thing extends EventEmitter {
   }
 
   /**
+   * Parse the events member of a Thing Description.
+   *
+   * @param {Record<string, PartialEventDescription>|undefined} eventDescriptions Map of event
+   *   descriptions provided in a partial TD, indexed by event name.
+   */
+  #parseEventsMember(eventDescriptions) {
+    if (!eventDescriptions) {
+      return;
+    }
+
+    if (typeof eventDescriptions !== 'object') {
+      throw new ValidationError([
+        {
+          field: 'events',
+          description: 'events member is not an object',
+        },
+      ]);
+    }
+
+    for (const eventName in eventDescriptions) {
+      this.addEvent(eventName, eventDescriptions[eventName]);
+    }
+  }
+
+  /**
    * Add a Property.
    *
    * @param {string} propertyName The name of the property to add.
@@ -306,6 +346,18 @@ class Thing extends EventEmitter {
   addAction(actionName, actionDescription) {
     let action = new ActionAffordance(actionName, actionDescription);
     this.actions.set(actionName, action);
+  }
+
+  /**
+   * Add an Event.
+   *
+   * @param {string} eventName The name of the event to add.
+   * @param {PartialEventDescription} eventDescription A partial EventAffordance
+   *   description from a Thing Description.
+   */
+  addEvent(eventName, eventDescription) {
+    const event = new EventAffordance(eventName, eventDescription);
+    this.events.set(eventName, event);
   }
 
   /**
@@ -334,6 +386,17 @@ class Thing extends EventEmitter {
       const action = this.actions.get(actionName);
       if (action) {
         actions[actionName] = action.getMetadata();
+      }
+    }
+
+    /**
+     * @type {Record<string, EventDescription>}
+     */
+    let events = {};
+    for (const eventName of this.events.keys()) {
+      const event = this.events.get(eventName);
+      if (event) {
+        events[eventName] = event.getMetadata();
       }
     }
 
@@ -384,6 +447,9 @@ class Thing extends EventEmitter {
         href: 'actions',
         op: 'queryallactions',
       });
+    }
+    if (Object.keys(events).length > 0) {
+      thingDescription.events = events;
     }
     return thingDescription;
   }
@@ -500,6 +566,37 @@ class Thing extends EventEmitter {
       name,
       data,
       new Date(this.#lastPropertyChangeTimestamp).toISOString(),
+    );
+  }
+
+  /**
+   * Emit an Event to subscribers.
+   *
+   * @param {string} name The name of the EventAffordance that occurred.
+   * @param {any} [data] The event data.
+   * @throws {Error} Throws NotFoundError for an unknown event or InternalError
+   *   when data does not conform to the event's data schema.
+   */
+  emitEvent(name, data) {
+    const event = this.events.get(name);
+    if (!event) {
+      console.error(`No event called ${name} could be found`);
+      throw new Error('NotFoundError');
+    }
+    if (!event.dataSchema.validate(data)) {
+      console.error(`Tried to emit invalid data for event ${name}`);
+      throw new Error('InternalError');
+    }
+
+    this.#lastEventTimestamp = Math.max(
+      Date.now(),
+      this.#lastEventTimestamp + 1,
+    );
+    this.emit(
+      'eventEmitted',
+      name,
+      data,
+      new Date(this.#lastEventTimestamp).toISOString(),
     );
   }
 
