@@ -174,6 +174,34 @@ secureServer.start(8443);
 
 The certificate and key must be obtained and renewed by your deployment; do not commit private keys to your project. Without `tls` options, the server continues to use HTTP.
 
+To require JWT bearer authentication, define a bearer scheme in the partial Thing Description and configure trusted JWT verification keys when constructing the server:
+
+```javascript
+const partialTD = {
+  title: 'Private Thing',
+  securityDefinitions: {
+    bearer_sc: {
+      scheme: 'bearer',
+      format: 'jwt',
+      alg: 'RS256',
+    },
+  },
+  security: 'bearer_sc',
+};
+
+const thing = new Thing(partialTD);
+const server = new ThingServer(thing, {
+  jwt: {
+    issuer: 'https://issuer.example.com/',
+    audience: 'my-thing',
+    // Supply a static public JWKS, a JWKS URI, or both.
+    jwksUri: 'https://issuer.example.com/.well-known/jwks.json',
+  },
+});
+```
+
+Consumers must send `Authorization: Bearer <JWT>` when accessing Thing interaction endpoints. `GET /` remains public so consumers can retrieve the Thing Description. Static keys can be supplied as a standard public JWKS using `jwt.jwks`; when both `jwks` and `jwksUri` are configured, static keys are checked first and remote keys are resolved on demand. The token signature, issuer, audience, and required expiration (`exp`) claim are verified. The server supports signed JWTs using asymmetric algorithms; if `alg` is omitted from the TD, the WoT default `ES256` is enforced. Remote JWKS URLs must use HTTPS, except for loopback addresses used in local development. Bearer JWTs should only be sent over HTTPS, either directly to the Thing Server or through a trusted TLS-terminating proxy.
+
 ## Development
 
 ### Type Checking

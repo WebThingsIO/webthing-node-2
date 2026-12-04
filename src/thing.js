@@ -117,13 +117,12 @@ class Thing extends EventEmitter {
       validationError.merge(error);
     }
 
-    // Hard code the nosec security scheme for now
-    this.securityDefinitions = {
+    this.securityDefinitions = partialTD.securityDefinitions ?? {
       nosec_sc: {
         scheme: 'nosec',
       },
     };
-    this.security = 'nosec_sc';
+    this.security = partialTD.security ?? 'nosec_sc';
 
     // TODO: Parse other members
 
