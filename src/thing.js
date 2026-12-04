@@ -3,7 +3,7 @@ import PropertyAffordance from './property-affordance.js';
 import ActionAffordance from './action-affordance.js';
 import EventAffordance from './event-affordance.js';
 import { EventEmitter } from 'node:events';
-/** @import {SecurityScheme, PartialPropertyDescription, PropertyDescription,
+/** @import {SecuritySchemeDescription, PartialPropertyDescription, PropertyDescription,
  *    PartialActionDescription, ActionDescription, PartialThingDescription,
  *    PartialEventDescription, EventDescription, ThingDescription, ActionStatus} from "./types.js"
  */
@@ -49,14 +49,18 @@ class Thing extends EventEmitter {
   #lastEventTimestamp = 0;
 
   /**
-   * @type {Record<string, SecurityScheme>}
+   * @type {Record<string, SecuritySchemeDescription>}
    */
-  securityDefinitions;
+  securityDefinitions = {
+    nosec_sc: {
+      scheme: 'nosec',
+    },
+  };
 
   /**
    * @type {string|Array<string>}
    */
-  security;
+  security = 'nosec_sc';
 
   /**
    * @type {URL|undefined}
@@ -117,19 +121,182 @@ class Thing extends EventEmitter {
       validationError.merge(error);
     }
 
-    // Hard code the nosec security scheme for now
-    this.securityDefinitions = {
-      nosec_sc: {
-        scheme: 'nosec',
-      },
-    };
-    this.security = 'nosec_sc';
+    // Parse securityDefinitions member
+    try {
+      this.#parseSecurityDefinitionsMember(partialTD.securityDefinitions);
+    } catch (error) {
+      validationError.merge(error);
+    }
+
+    // Parse security member
+    try {
+      this.#parseSecurityMember(partialTD.security);
+    } catch (error) {
+      validationError.merge(error);
+    }
 
     // TODO: Parse other members
 
     if (validationError.validationErrors.length > 0) {
       throw validationError;
     }
+  }
+
+  /**
+   * Validate securityDefinitions member.
+   *
+   * @param {Record<string, SecuritySchemeDescription>|undefined} securityDefinitions
+   * @throws {ValidationError} A validation error.
+   */
+  #parseSecurityDefinitionsMember(securityDefinitions) {
+    if (securityDefinitions === undefined) {
+      return;
+    }
+
+    if (
+      securityDefinitions === null ||
+      typeof securityDefinitions !== 'object' ||
+      Array.isArray(securityDefinitions)
+    ) {
+      throw new ValidationError([
+        {
+          field: 'securityDefinitions',
+          description: 'securityDefinitions member is not an object',
+        },
+      ]);
+    }
+
+    /** @type {Array<{field: string, description: string}>} */
+    const errors = [];
+    for (const [name, description] of Object.entries(securityDefinitions)) {
+      const field = `securityDefinitions.${name}`;
+      if (
+        description === null ||
+        typeof description !== 'object' ||
+        Array.isArray(description)
+      ) {
+        errors.push({
+          field,
+          description: 'security scheme description is not an object',
+        });
+        continue;
+      }
+
+      if (typeof description.scheme !== 'string' || !description.scheme) {
+        errors.push({
+          field: `${field}.scheme`,
+          description: 'scheme member is required and must be a string',
+        });
+      }
+
+      const type = description['@type'];
+      if (
+        type !== undefined &&
+        !(
+          typeof type === 'string' ||
+          (Array.isArray(type) &&
+            type.every((item) => typeof item === 'string'))
+        )
+      ) {
+        errors.push({
+          field: `${field}.@type`,
+          description: '@type member has an invalid type',
+        });
+      }
+
+      for (const [member, value] of Object.entries({
+        description: description.description,
+        proxy: description.proxy,
+        authorization: description.authorization,
+        name: description.name,
+        alg: description.alg,
+        format: description.format,
+        in: description.in,
+      })) {
+        if (value !== undefined && typeof value !== 'string') {
+          errors.push({
+            field: `${field}.${member}`,
+            description: `${member} member has an invalid type`,
+          });
+        }
+      }
+
+      if (description.descriptions !== undefined) {
+        const descriptions = description.descriptions;
+        if (
+          descriptions === null ||
+          typeof descriptions !== 'object' ||
+          Array.isArray(descriptions) ||
+          Object.values(descriptions).some((value) => typeof value !== 'string')
+        ) {
+          errors.push({
+            field: `${field}.descriptions`,
+            description: 'descriptions member must be an object of strings',
+          });
+        }
+      }
+    }
+
+    if (errors.length > 0) {
+      throw new ValidationError(errors);
+    }
+
+    this.securityDefinitions = securityDefinitions;
+  }
+
+  /**
+   * Validate security member and its references to securityDefinitions.
+   *
+   * @param {string|Array<string>|undefined} security
+   * @throws {ValidationError} A validation error.
+   */
+  #parseSecurityMember(security) {
+    if (security === undefined) {
+      if (!Object.hasOwn(this.securityDefinitions, 'nosec_sc')) {
+        throw new ValidationError([
+          {
+            field: 'security',
+            description:
+              'Default security scheme "nosec_sc" is not defined in securityDefinitions',
+          },
+        ]);
+      }
+      return;
+    }
+
+    const schemes = typeof security === 'string' ? [security] : security;
+    if (!Array.isArray(schemes) || schemes.length === 0) {
+      throw new ValidationError([
+        {
+          field: 'security',
+          description: 'security member must be a string or non-empty array',
+        },
+      ]);
+    }
+
+    /** @type {Array<{field: string, description: string}>} */
+    const errors = [];
+    schemes.forEach((scheme, index) => {
+      const field =
+        typeof security === 'string' ? 'security' : `security.${index}`;
+      if (typeof scheme !== 'string' || scheme.length === 0) {
+        errors.push({
+          field,
+          description: 'security member must contain non-empty strings',
+        });
+      } else if (!Object.hasOwn(this.securityDefinitions, scheme)) {
+        errors.push({
+          field,
+          description: `Security scheme "${scheme}" is not defined in securityDefinitions`,
+        });
+      }
+    });
+
+    if (errors.length > 0) {
+      throw new ValidationError(errors);
+    }
+
+    this.security = security;
   }
 
   /**

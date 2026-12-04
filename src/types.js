@@ -1,13 +1,18 @@
 /**
- * Security Scheme
+ * Security Scheme Description
  *
  * @typedef {{
  *   '@type'?: string|Array<string>,
  *   description?: string,
  *   descriptions?: Record<string,string>,
  *   proxy?: string,
- *   scheme?: string,
- * }} SecurityScheme
+ *   scheme: string,
+ *   authorization?: string,
+ *   name?: string,
+ *   alg?: string,
+ *   format?: string,
+ *   in?: string,
+ * }} SecuritySchemeDescription
  */
 
 /**
@@ -166,7 +171,7 @@
  *   events?: Record<string, EventDescription>,
  *   forms?: Array<Form>,
  *   security: string|Array<string>,
- *   securityDefinitions: string|Record<string, object>
+ *   securityDefinitions: Record<string, SecuritySchemeDescription>
  * }} ThingDescription
  */
 
@@ -188,7 +193,7 @@
  *   events?: Record<string, PartialEventDescription>,
  *   forms?: Array<Form>,
  *   security?: string|Array<string>,
- *   securityDefinitions?: string|Record<string, object>
+ *   securityDefinitions?: Record<string, SecuritySchemeDescription>
  * }} PartialThingDescription
  */
 

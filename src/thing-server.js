@@ -1,23 +1,71 @@
 import express from 'express';
 import { createServer } from 'node:https';
+import BasicSecurityScheme from './basic-security-scheme.js';
+import NoSecurityScheme from './no-security-scheme.js';
 
+/** @typedef {import('./security-scheme.js').default} SecurityScheme */
 /** @typedef {import('./thing.js').default} Thing */
 /** @typedef {express.Request} Request */
 /** @typedef {express.Response} Response */
 /** @typedef {import('node:https').ServerOptions} HttpsServerOptions */
-/** @typedef {{ tls?: HttpsServerOptions, domain?: string }} ThingServerOptions */
-
+/**
+ * @typedef {{
+ *   tls?: HttpsServerOptions,
+ *   domain?: string,
+ *   basic?: import('./basic-security-scheme.js').BasicAuthenticationOptions
+ * }} ThingServerOptions
+ */
 class ThingServer {
   /**
    * Construct the Thing Server.
    *
    * @param {Thing} thing The Thing to serve.
-   * @param {ThingServerOptions} [options] Optional TLS and public domain settings.
+   * @param {ThingServerOptions} [options] Optional TLS, public domain and security settings.
    */
   constructor(thing, options = {}) {
     this.thing = thing;
     this.tlsOptions = options.tls;
     this.domain = options.domain;
+    const securityNames = Array.isArray(thing.security)
+      ? thing.security
+      : [thing.security];
+    if (securityNames.length !== 1) {
+      throw new TypeError(
+        'ThingServer supports one top-level security scheme at a time',
+      );
+    }
+    const securitySchemeDescription =
+      thing.securityDefinitions[securityNames[0]];
+    if (!securitySchemeDescription) {
+      throw new TypeError(
+        `Thing security scheme "${securityNames[0]}" is not defined`,
+      );
+    }
+
+    /** @type {SecurityScheme} */
+    let securityScheme;
+    switch (securitySchemeDescription.scheme) {
+      case 'nosec':
+        if (options.basic) {
+          throw new TypeError(
+            'Basic authentication options require a basic security scheme',
+          );
+        }
+        securityScheme = new NoSecurityScheme(securitySchemeDescription);
+        break;
+      case 'basic':
+        securityScheme = new BasicSecurityScheme(
+          securitySchemeDescription,
+          options.basic,
+        );
+        break;
+      default:
+        throw new TypeError(
+          `ThingServer does not support the "${securitySchemeDescription.scheme}" security scheme`,
+        );
+    }
+    this.securityScheme = securityScheme;
+
     if (
       this.tlsOptions &&
       !this.tlsOptions.pfx &&
@@ -28,8 +76,6 @@ class ThingServer {
       );
     }
     this.app = express();
-    // Use JSON middleware and allow bare primite values as valid JSON
-    this.app.use(express.json({ strict: false }));
     /** @type {import('node:net').Server | null} */
     this.server = null;
 
@@ -47,6 +93,11 @@ class ThingServer {
         response.json(this.thing.getThingDescription(host, protocol));
       },
     );
+
+    this.app.use(this.securityScheme.createMiddleware());
+
+    // Parse request bodies only after authenticating protected requests.
+    this.app.use(express.json({ strict: false }));
 
     this.app.get(
       '/properties/:name',
