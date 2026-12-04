@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import Thing from '../src/thing.js';
+import ValidationError from '../src/validation-error.js';
 
 describe('Thing', () => {
   const partialTD = {
@@ -40,7 +41,107 @@ describe('Thing', () => {
       assert.deepEqual(thing.securityDefinitions, {
         nosec_sc: { scheme: 'nosec' },
       });
+      it('should reject the default security scheme when it is not defined', () => {
+        assert.throws(
+          () =>
+            new Thing({
+              ...partialTD,
+              securityDefinitions: { basic_sc: { scheme: 'basic' } },
+            }),
+          (error) =>
+            error instanceof ValidationError &&
+            error.validationErrors.some(({ field }) => field === 'security'),
+        );
+      });
       assert.equal(thing.security, 'nosec_sc');
+    });
+
+    it('should preserve valid security definitions', () => {
+      const securityDefinitions = {
+        basic_sc: {
+          scheme: 'basic',
+          description: 'Basic authentication',
+          descriptions: { en: 'Basic authentication' },
+        },
+      };
+      const thing = new Thing({
+        ...partialTD,
+        securityDefinitions,
+        security: 'basic_sc',
+      });
+
+      assert.deepEqual(thing.securityDefinitions, securityDefinitions);
+    });
+
+    it('should parse and preserve a security scheme array', () => {
+      const security = ['basic_sc', 'bearer_sc'];
+      const thing = new Thing({
+        ...partialTD,
+        securityDefinitions: {
+          basic_sc: { scheme: 'basic' },
+          bearer_sc: { scheme: 'bearer' },
+        },
+        security,
+      });
+
+      assert.deepEqual(thing.security, security);
+    });
+
+    it('should reject invalid security definitions', () => {
+      for (const [securityDefinitions, expectedField] of [
+        [null, 'securityDefinitions'],
+        [[], 'securityDefinitions'],
+        [{ invalid: null }, 'securityDefinitions.invalid'],
+        [{ invalid: {} }, 'securityDefinitions.invalid.scheme'],
+        [{ invalid: { scheme: 42 } }, 'securityDefinitions.invalid.scheme'],
+        [
+          { invalid: { scheme: 'basic', descriptions: { en: 42 } } },
+          'securityDefinitions.invalid.descriptions',
+        ],
+      ]) {
+        assert.throws(
+          () => new Thing({ ...partialTD, securityDefinitions }),
+          (error) =>
+            error instanceof ValidationError &&
+            error.validationErrors.some(({ field }) => field === expectedField),
+        );
+      }
+    });
+
+    it('should reject invalid or undefined security scheme references', () => {
+      for (const [security, expectedField] of [
+        [null, 'security'],
+        [42, 'security'],
+        ['', 'security'],
+        [[], 'security'],
+        [['basic_sc', ''], 'security.1'],
+        [['missing_sc'], 'security.0'],
+      ]) {
+        assert.throws(
+          () =>
+            new Thing({
+              ...partialTD,
+              securityDefinitions: { basic_sc: { scheme: 'basic' } },
+              security,
+            }),
+          (error) =>
+            error instanceof ValidationError &&
+            error.validationErrors.some(({ field }) => field === expectedField),
+        );
+      }
+    });
+
+    it('should reject the default security scheme when it is not defined', () => {
+      assert.throws(
+        () =>
+          new Thing({
+            ...partialTD,
+            securityDefinitions: { basic_sc: { scheme: 'basic' } },
+          }),
+        (error) =>
+          error instanceof ValidationError &&
+          error.validationErrors.some(({ field }) => field === 'security'),
+      );
     });
   });
 

@@ -174,6 +174,27 @@ secureServer.start(8443);
 
 The certificate and key must be obtained and renewed by your deployment; do not commit private keys to your project. Without `tls` options, the server continues to use HTTP.
 
+To require HTTP Basic authentication, define a `basic` security scheme and configure the expected credentials on the server:
+
+```javascript
+const thing = new Thing({
+  title: 'Private Thing',
+  securityDefinitions: {
+    basic_sc: { scheme: 'basic' },
+  },
+  security: 'basic_sc',
+});
+
+const server = new ThingServer(thing, {
+  basic: {
+    username: process.env.THING_USERNAME,
+    password: process.env.THING_PASSWORD,
+  },
+});
+```
+
+Consumers must send `Authorization: Basic <base64(username:password)>` when accessing Thing interaction endpoints. `GET /` remains public so consumers can retrieve the Thing Description. Basic credentials should only be sent over HTTPS, either directly to the Thing Server or through a trusted TLS-terminating proxy.
+
 ## Development
 
 ### Type Checking
