@@ -7,6 +7,11 @@
  *   descriptions?: Record<string,string>,
  *   proxy?: string,
  *   scheme?: string,
+ *   authorization?: string,
+ *   name?: string,
+ *   alg?: string,
+ *   format?: string,
+ *   in?: string,
  * }} SecurityScheme
  */
 
@@ -166,7 +171,7 @@
  *   events?: Record<string, EventDescription>,
  *   forms?: Array<Form>,
  *   security: string|Array<string>,
- *   securityDefinitions: string|Record<string, object>
+ *   securityDefinitions: Record<string, SecurityScheme>
  * }} ThingDescription
  */
 
@@ -188,7 +193,7 @@
  *   events?: Record<string, PartialEventDescription>,
  *   forms?: Array<Form>,
  *   security?: string|Array<string>,
- *   securityDefinitions?: string|Record<string, object>
+ *   securityDefinitions?: Record<string, SecurityScheme>
  * }} PartialThingDescription
  */
 
