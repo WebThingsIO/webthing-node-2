@@ -1,4 +1,4 @@
-import { describe, it, before, after } from 'node:test';
+import { describe, it, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import Thing from '../src/thing.js';
 import ThingServer from '../src/thing-server.js';
@@ -49,6 +49,10 @@ describe('ThingServer', () => {
   let baseUrl;
   let currentValue = true;
   let actionSignal;
+
+  beforeEach(() => {
+    currentValue = true;
+  });
 
   before(async () => {
     const thing = new Thing(partialTD);
@@ -127,9 +131,31 @@ describe('ThingServer', () => {
     });
   });
 
-  describe('GET /events/:name (SSE)', () => {
-    it('should stream named event data as JSON and stop on disconnect', async () => {
-      const response = await fetch(baseUrl + '/events/overheated', {
+  describe('GET /properties/:invalidname', () => {
+    it('should return 404 for an invalid property name', async () => {
+      const response = await fetch(baseUrl + '/properties/foo');
+      assert.strictEqual(response.status, 404);
+    });
+  });
+
+  describe('GET /properties/:name (SSE)', () => {
+    it('should read the property when both JSON and SSE are acceptable', async () => {
+      for (const accept of ['text/event-stream, application/json', '*/*']) {
+        const response = await fetch(baseUrl + '/properties/on', {
+          headers: { Accept: accept },
+        });
+
+        assert.equal(response.status, 200);
+        assert.match(
+          response.headers.get('content-type'),
+          /^application\/json/,
+        );
+        assert.equal(await response.json(), true);
+      }
+    });
+
+    it('should stream property changes as named JSON events', async () => {
+      const response = await fetch(baseUrl + '/properties/on', {
         headers: { Accept: 'text/event-stream' },
       });
 
@@ -139,42 +165,92 @@ describe('ThingServer', () => {
 
       const reader = response.body.getReader();
       const nextEvent = reader.read();
-      server.thing.emitEvent('overheated', 90);
+      const writeResponse = await fetch(baseUrl + '/properties/on', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(false),
+      });
+      assert.equal(writeResponse.status, 204);
+
       const { value, done } = await nextEvent;
       assert.equal(done, false);
+      const event = new TextDecoder().decode(value);
+      assert.match(event, /^event: on\ndata: false\nid: .+\n\n$/);
       assert.match(
-        new TextDecoder().decode(value),
-        /^event: overheated\ndata: 90\nid: .+\n\n$/,
+        event.match(/^id: (.+)$/m)[1],
+        /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/,
+      );
+
+      const nextEventRead = reader.read();
+      currentValue = true;
+      await server.thing.emitPropertyChange('on');
+      const { value: nextValue, done: nextDone } = await nextEventRead;
+      assert.equal(nextDone, false);
+      const nextEventText = new TextDecoder().decode(nextValue);
+      assert.match(nextEventText, /^event: on\ndata: true\nid: .+\n\n$/);
+      assert.notEqual(
+        nextEventText.match(/^id: (.+)$/m)[1],
+        event.match(/^id: (.+)$/m)[1],
       );
       await reader.cancel();
     });
 
-    it('should omit data for events without a payload', async () => {
-      const response = await fetch(baseUrl + '/events/reset', {
-        headers: { Accept: 'text/event-stream' },
-      });
-      const reader = response.body.getReader();
-      const nextEvent = reader.read();
-      server.thing.emitEvent('reset');
-      const { value } = await nextEvent;
-
-      assert.match(
-        new TextDecoder().decode(value),
-        /^event: reset\nid: .+\n\n$/,
+    it('should return 406 for properties that cannot be observed', async () => {
+      const unobservableServer = new ThingServer(
+        new Thing({
+          title: 'Unobservable Thing',
+          properties: {
+            status: { type: 'string' },
+            token: { type: 'string', writeOnly: true, observable: true },
+          },
+        }),
       );
-      await reader.cancel();
+      await new Promise((resolve) => {
+        unobservableServer.server = unobservableServer.app.listen(0, resolve);
+      });
+
+      try {
+        const url = `http://localhost:${unobservableServer.server.address().port}/properties`;
+        const headers = { Accept: 'text/event-stream' };
+        const unknownResponse = await fetch(`${url}/missing`, { headers });
+        const nonObservableResponse = await fetch(`${url}/status`, { headers });
+        const writeOnlyResponse = await fetch(`${url}/token`, { headers });
+
+        assert.equal(unknownResponse.status, 404);
+        assert.equal(nonObservableResponse.status, 406);
+        assert.equal(writeOnlyResponse.status, 406);
+      } finally {
+        unobservableServer.stop();
+      }
     });
+  });
 
-    it('should reject unknown events and requests without SSE Accept', async () => {
-      const unknownResponse = await fetch(baseUrl + '/events/missing', {
-        headers: { Accept: 'text/event-stream' },
-      });
-      const unsupportedResponse = await fetch(baseUrl + '/events/overheated', {
-        headers: { Accept: 'application/json' },
+  describe('PUT /properties/:name', () => {
+    it('should update the property value when the property exists', async () => {
+      const response = await fetch(baseUrl + '/properties/on', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(false),
       });
 
-      assert.equal(unknownResponse.status, 404);
-      assert.equal(unsupportedResponse.status, 406);
+      assert.strictEqual(response.status, 204);
+      assert.strictEqual(currentValue, false);
+    });
+  });
+
+  describe('PUT /properties/:invalidname', () => {
+    it('should return 404 when the property does not exist', async () => {
+      const response = await fetch(baseUrl + '/properties/foo', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(true),
+      });
+
+      assert.strictEqual(response.status, 404);
     });
   });
 
@@ -288,96 +364,61 @@ describe('ThingServer', () => {
     });
   });
 
-  describe('GET /properties/:invalidname', () => {
-    it('should return 404 for an invalid property name', async () => {
-      const response = await fetch(baseUrl + '/properties/foo');
-      assert.strictEqual(response.status, 404);
-    });
-  });
-
-  describe('GET /properties/:name (SSE)', () => {
-    it('should read the property when both JSON and SSE are acceptable', async () => {
-      for (const accept of ['text/event-stream, application/json', '*/*']) {
-        const response = await fetch(baseUrl + '/properties/on', {
-          headers: { Accept: accept },
-        });
-
-        assert.equal(response.status, 200);
-        assert.match(
-          response.headers.get('content-type'),
-          /^application\/json/,
-        );
-        assert.equal(await response.json(), true);
-      }
-    });
-
-    it('should stream property changes as named JSON events', async () => {
-      const response = await fetch(baseUrl + '/properties/on', {
-        headers: { Accept: 'text/event-stream' },
+  describe('PUT /properties', () => {
+    it('should write multiple writable properties and reject invalid requests', async () => {
+      const writtenValues = {};
+      const multiPropertyThing = new Thing({
+        title: 'Multiple Properties',
+        properties: {
+          on: { type: 'boolean' },
+          level: { type: 'number' },
+          locked: { type: 'boolean', readOnly: true },
+        },
       });
-
-      assert.equal(response.status, 200);
-      assert.match(response.headers.get('content-type'), /^text\/event-stream/);
-      assert.equal(response.headers.get('cache-control'), 'no-cache');
-
-      const reader = response.body.getReader();
-      const nextEvent = reader.read();
-      const writeResponse = await fetch(baseUrl + '/properties/on', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(false),
+      multiPropertyThing.setPropertyWriteHandler('on', async (value) => {
+        writtenValues.on = value;
       });
-      assert.equal(writeResponse.status, 204);
-
-      const { value, done } = await nextEvent;
-      assert.equal(done, false);
-      const event = new TextDecoder().decode(value);
-      assert.match(event, /^event: on\ndata: false\nid: .+\n\n$/);
-      assert.match(
-        event.match(/^id: (.+)$/m)[1],
-        /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/,
-      );
-
-      const nextEventRead = reader.read();
-      currentValue = true;
-      await server.thing.emitPropertyChange('on');
-      const { value: nextValue, done: nextDone } = await nextEventRead;
-      assert.equal(nextDone, false);
-      const nextEventText = new TextDecoder().decode(nextValue);
-      assert.match(nextEventText, /^event: on\ndata: true\nid: .+\n\n$/);
-      assert.notEqual(
-        nextEventText.match(/^id: (.+)$/m)[1],
-        event.match(/^id: (.+)$/m)[1],
-      );
-      await reader.cancel();
-    });
-
-    it('should return 406 for properties that cannot be observed', async () => {
-      const unobservableServer = new ThingServer(
-        new Thing({
-          title: 'Unobservable Thing',
-          properties: {
-            status: { type: 'string' },
-            token: { type: 'string', writeOnly: true, observable: true },
-          },
-        }),
-      );
+      multiPropertyThing.setPropertyWriteHandler('level', async (value) => {
+        writtenValues.level = value;
+      });
+      const multiPropertyServer = new ThingServer(multiPropertyThing);
       await new Promise((resolve) => {
-        unobservableServer.server = unobservableServer.app.listen(0, resolve);
+        multiPropertyServer.server = multiPropertyServer.app.listen(0, resolve);
       });
 
       try {
-        const url = `http://localhost:${unobservableServer.server.address().port}/properties`;
-        const headers = { Accept: 'text/event-stream' };
-        const unknownResponse = await fetch(`${url}/missing`, { headers });
-        const nonObservableResponse = await fetch(`${url}/status`, { headers });
-        const writeOnlyResponse = await fetch(`${url}/token`, { headers });
+        const url = `http://localhost:${multiPropertyServer.server.address().port}/properties`;
+        const options = {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+        };
+        let response = await fetch(url, {
+          ...options,
+          body: JSON.stringify({ on: true, level: 50 }),
+        });
+        assert.equal(response.status, 204);
+        assert.deepEqual(writtenValues, { on: true, level: 50 });
 
-        assert.equal(unknownResponse.status, 404);
-        assert.equal(nonObservableResponse.status, 406);
-        assert.equal(writeOnlyResponse.status, 406);
+        response = await fetch(url, {
+          ...options,
+          body: JSON.stringify({ on: false, missing: 1 }),
+        });
+        assert.equal(response.status, 404);
+        assert.deepEqual(writtenValues, { on: true, level: 50 });
+
+        response = await fetch(url, {
+          ...options,
+          body: JSON.stringify({ locked: true }),
+        });
+        assert.equal(response.status, 400);
+
+        response = await fetch(url, {
+          ...options,
+          body: JSON.stringify([]),
+        });
+        assert.equal(response.status, 400);
       } finally {
-        unobservableServer.stop();
+        multiPropertyServer.stop();
       }
     });
   });
@@ -440,94 +481,6 @@ describe('ThingServer', () => {
         assert.equal(response.status, 404);
       } finally {
         emptyThingServer.stop();
-      }
-    });
-  });
-
-  describe('PUT /properties/:name', () => {
-    it('should update the property value when the property exists', async () => {
-      const response = await fetch(baseUrl + '/properties/on', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(false),
-      });
-
-      assert.strictEqual(response.status, 204);
-      assert.strictEqual(currentValue, false);
-    });
-  });
-
-  describe('PUT /properties/:invalidname', () => {
-    it('should return 404 when the property does not exist', async () => {
-      const response = await fetch(baseUrl + '/properties/foo', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(true),
-      });
-
-      assert.strictEqual(response.status, 404);
-    });
-  });
-
-  describe('PUT /properties', () => {
-    it('should write multiple writable properties and reject invalid requests', async () => {
-      const writtenValues = {};
-      const multiPropertyThing = new Thing({
-        title: 'Multiple Properties',
-        properties: {
-          on: { type: 'boolean' },
-          level: { type: 'number' },
-          locked: { type: 'boolean', readOnly: true },
-        },
-      });
-      multiPropertyThing.setPropertyWriteHandler('on', async (value) => {
-        writtenValues.on = value;
-      });
-      multiPropertyThing.setPropertyWriteHandler('level', async (value) => {
-        writtenValues.level = value;
-      });
-      const multiPropertyServer = new ThingServer(multiPropertyThing);
-      await new Promise((resolve) => {
-        multiPropertyServer.server = multiPropertyServer.app.listen(0, resolve);
-      });
-
-      try {
-        const url = `http://localhost:${multiPropertyServer.server.address().port}/properties`;
-        const options = {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-        };
-        let response = await fetch(url, {
-          ...options,
-          body: JSON.stringify({ on: true, level: 50 }),
-        });
-        assert.equal(response.status, 204);
-        assert.deepEqual(writtenValues, { on: true, level: 50 });
-
-        response = await fetch(url, {
-          ...options,
-          body: JSON.stringify({ on: false, missing: 1 }),
-        });
-        assert.equal(response.status, 404);
-        assert.deepEqual(writtenValues, { on: true, level: 50 });
-
-        response = await fetch(url, {
-          ...options,
-          body: JSON.stringify({ locked: true }),
-        });
-        assert.equal(response.status, 400);
-
-        response = await fetch(url, {
-          ...options,
-          body: JSON.stringify([]),
-        });
-        assert.equal(response.status, 400);
-      } finally {
-        multiPropertyServer.stop();
       }
     });
   });
@@ -641,6 +594,98 @@ describe('ThingServer', () => {
         method: 'DELETE',
       });
       assert.equal(cancelResponse.status, 409);
+    });
+  });
+
+  describe('GET /events/:name (SSE)', () => {
+    it('should stream named event data as JSON and stop on disconnect', async () => {
+      const response = await fetch(baseUrl + '/events/overheated', {
+        headers: { Accept: 'text/event-stream' },
+      });
+
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type'), /^text\/event-stream/);
+      assert.equal(response.headers.get('cache-control'), 'no-cache');
+
+      const reader = response.body.getReader();
+      const nextEvent = reader.read();
+      server.thing.emitEvent('overheated', 90);
+      const { value, done } = await nextEvent;
+      assert.equal(done, false);
+      assert.match(
+        new TextDecoder().decode(value),
+        /^event: overheated\ndata: 90\nid: .+\n\n$/,
+      );
+      await reader.cancel();
+    });
+
+    it('should omit data for events without a payload', async () => {
+      const response = await fetch(baseUrl + '/events/reset', {
+        headers: { Accept: 'text/event-stream' },
+      });
+      const reader = response.body.getReader();
+      const nextEvent = reader.read();
+      server.thing.emitEvent('reset');
+      const { value } = await nextEvent;
+
+      assert.match(
+        new TextDecoder().decode(value),
+        /^event: reset\nid: .+\n\n$/,
+      );
+      await reader.cancel();
+    });
+
+    it('should reject unknown events and requests without SSE Accept', async () => {
+      const unknownResponse = await fetch(baseUrl + '/events/missing', {
+        headers: { Accept: 'text/event-stream' },
+      });
+      const unsupportedResponse = await fetch(baseUrl + '/events/overheated', {
+        headers: { Accept: 'application/json' },
+      });
+
+      assert.equal(unknownResponse.status, 404);
+      assert.equal(unsupportedResponse.status, 406);
+    });
+  });
+
+  describe('GET /events (SSE)', () => {
+    it('should stream all named events and stop on disconnect', async () => {
+      const response = await fetch(baseUrl + '/events', {
+        headers: { Accept: 'text/event-stream' },
+      });
+
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type'), /^text\/event-stream/);
+      assert.equal(response.headers.get('cache-control'), 'no-cache');
+
+      const reader = response.body.getReader();
+      const nextEvent = reader.read();
+      server.thing.emitEvent('overheated', 90);
+      const { value, done } = await nextEvent;
+      assert.equal(done, false);
+      assert.match(
+        new TextDecoder().decode(value),
+        /^event: overheated\ndata: 90\nid: .+\n\n$/,
+      );
+
+      const nextEventWithoutData = reader.read();
+      server.thing.emitEvent('reset');
+      const { value: resetValue, done: resetDone } = await nextEventWithoutData;
+      assert.equal(resetDone, false);
+      assert.match(
+        new TextDecoder().decode(resetValue),
+        /^event: reset\nid: .+\n\n$/,
+      );
+
+      await reader.cancel();
+    });
+
+    it('should reject requests without SSE Accept', async () => {
+      const response = await fetch(baseUrl + '/events', {
+        headers: { Accept: 'application/json' },
+      });
+
+      assert.equal(response.status, 406);
     });
   });
 });
