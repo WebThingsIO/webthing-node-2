@@ -450,6 +450,13 @@ class Thing extends EventEmitter {
     }
     if (Object.keys(events).length > 0) {
       thingDescription.events = events;
+      thingDescription.forms ??= [];
+      thingDescription.forms.push({
+        href: 'events',
+        op: ['subscribeallevents', 'unsubscribeallevents'],
+        contentType: 'application/json',
+        subprotocol: 'sse',
+      });
     }
     return thingDescription;
   }

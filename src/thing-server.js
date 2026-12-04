@@ -225,56 +225,6 @@ class ThingServer {
       },
     );
 
-    this.app.get(
-      '/events/:name',
-      /**
-       * Subscribe to an Event
-       *
-       * @param {Request} request
-       * @param {Response} response
-       */
-      (request, response) => {
-        const name = Array.isArray(request.params.name)
-          ? request.params.name[0]
-          : request.params.name;
-        if (!this.thing.events.has(name)) {
-          response.status(404).send();
-          return;
-        }
-        if (!request.accepts('text/event-stream')) {
-          response.status(406).send();
-          return;
-        }
-
-        response.status(200);
-        response.set({
-          'Content-Type': 'text/event-stream',
-          'Cache-Control': 'no-cache',
-          Connection: 'keep-alive',
-        });
-
-        /**
-         * @param {string} eventName The name of the Event that occurred.
-         * @param {any} data The event data.
-         * @param {string} eventId Event ID in date-time format.
-         */
-        const onEventEmitted = (eventName, data, eventId) => {
-          if (eventName !== name || response.writableEnded) {
-            return;
-          }
-          const dataLine =
-            data === undefined ? '' : `data: ${JSON.stringify(data)}\n`;
-          response.write(`event: ${name}\n${dataLine}id: ${eventId}\n\n`);
-        };
-
-        this.thing.on('eventEmitted', onEventEmitted);
-        response.on('close', () => {
-          this.thing.off('eventEmitted', onEventEmitted);
-        });
-        response.flushHeaders();
-      },
-    );
-
     this.app.put(
       '/properties',
       /**
@@ -462,6 +412,103 @@ class ThingServer {
           return;
         }
         response.status(200).json(this.thing.queryAllActions());
+      },
+    );
+
+    this.app.get(
+      '/events/:name',
+      /**
+       * Subscribe to an Event
+       *
+       * @param {Request} request
+       * @param {Response} response
+       */
+      (request, response) => {
+        const name = Array.isArray(request.params.name)
+          ? request.params.name[0]
+          : request.params.name;
+        if (!this.thing.events.has(name)) {
+          response.status(404).send();
+          return;
+        }
+        if (!request.accepts('text/event-stream')) {
+          response.status(406).send();
+          return;
+        }
+
+        response.status(200);
+        response.set({
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
+
+        /**
+         * @param {string} eventName The name of the Event that occurred.
+         * @param {any} data The event data.
+         * @param {string} eventId Event ID in date-time format.
+         */
+        const onEventEmitted = (eventName, data, eventId) => {
+          if (eventName !== name || response.writableEnded) {
+            return;
+          }
+          const dataLine =
+            data === undefined ? '' : `data: ${JSON.stringify(data)}\n`;
+          response.write(`event: ${name}\n${dataLine}id: ${eventId}\n\n`);
+        };
+
+        this.thing.on('eventEmitted', onEventEmitted);
+        response.on('close', () => {
+          this.thing.off('eventEmitted', onEventEmitted);
+        });
+        response.flushHeaders();
+      },
+    );
+
+    this.app.get(
+      '/events',
+      /**
+       * Subscribe to all Events
+       *
+       * @param {Request} request
+       * @param {Response} response
+       */
+      (request, response) => {
+        if (this.thing.events.size === 0) {
+          response.status(404).send();
+          return;
+        }
+        if (!request.accepts('text/event-stream')) {
+          response.status(406).send();
+          return;
+        }
+
+        response.status(200);
+        response.set({
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
+
+        /**
+         * @param {string} eventName The name of the Event that occurred.
+         * @param {any} data The event data.
+         * @param {string} eventId Event ID in date-time format.
+         */
+        const onEventEmitted = (eventName, data, eventId) => {
+          if (response.writableEnded) {
+            return;
+          }
+          const dataLine =
+            data === undefined ? '' : `data: ${JSON.stringify(data)}\n`;
+          response.write(`event: ${eventName}\n${dataLine}id: ${eventId}\n\n`);
+        };
+
+        this.thing.on('eventEmitted', onEventEmitted);
+        response.on('close', () => {
+          this.thing.off('eventEmitted', onEventEmitted);
+        });
+        response.flushHeaders();
       },
     );
   }
