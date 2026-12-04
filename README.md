@@ -105,13 +105,17 @@ thing.setPropertyWriteHandler('level', async function (value) {
 });
 ```
 
+Property values must conform to the data schema defined in the Thing Description.
+
 Property changes are emitted automatically when an observable property is written via its write handler, but for other property changes you should explicitly call `emitPropertyChange()` to notify active SSE observers:
 
 ```javascript
 await thing.emitPropertyChange('on', true);
+```
 
-If the value argument is omitted then the current value is read using the read handler and that value is emitted.
+If the value argument is omitted then the current value is read using the read handler and that value is emitted:
 
+```javascript
 await thing.emitPropertyChange('on');
 ```
 
@@ -125,6 +129,8 @@ thing.setActionInvokeHandler('fade', async (input, signal) => {
 });
 ```
 
+Action inputs and outputs must conform to their respective data schemas defined in the Thing Description.
+
 For synchronous actions set `synchronous` to `true` in the Thing Description. The invoke handler should accept the action input as an argument and return a promise which resolves with the action output.
 
 For asynchronous actions set `synchronous` to `false` in the Thing Description. The invoke handler should accept the action input as its first argument, and an optional `AbortSignal` as a second argument so the action can be stopped if the request is cancelled.
@@ -132,21 +138,41 @@ For asynchronous actions set `synchronous` to `false` in the Thing Description. 
 ### Events
 
 Call `emitEvent()` whenever an event occurs for one of the
-event affordances defined in the Thing Description:
+event affordances defined in the Thing Description, passing the event name and data payload (if any) as arguments:
 
 ```javascript
 thing.emitEvent('overheated', 90);
 ```
 
+Event payloads must conform to the event data schema defined in the Thing Description.
+
 ### Thing Server
 
-Expose to the Thing to the Web of Things by instantiating a Thing server for the Thing, then calling start() to start its web server (providing a port number as an argument):
+Expose the Thing to the Web of Things by instantiating a Thing Server for the Thing, then calling start() to start its web server (providing a port number as an argument):
 
 ```javascript
 const server = new ThingServer(thing);
 
 server.start(8080);
 ```
+
+To serve over HTTPS, provide Node.js HTTPS server options with your certificate and private key. The optional `domain` replaces the request host in the generated Thing Description:
+
+```javascript
+import { readFileSync } from 'node:fs';
+
+const secureServer = new ThingServer(thing, {
+  tls: {
+    key: readFileSync('/path/to/private-key.pem'),
+    cert: readFileSync('/path/to/certificate.pem'),
+  },
+  domain: 'thing.example.com',
+});
+
+secureServer.start(8443);
+```
+
+The certificate and key must be obtained and renewed by your deployment; do not commit private keys to your project. Without `tls` options, the server continues to use HTTP.
 
 ## Development
 

@@ -1,5 +1,8 @@
 import { describe, it, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { once } from 'node:events';
+import https from 'node:https';
 import Thing from '../src/thing.js';
 import ThingServer from '../src/thing-server.js';
 
@@ -87,6 +90,85 @@ describe('ThingServer', () => {
 
   after(() => {
     server.stop();
+  });
+
+  describe('start()', () => {
+    it('should serve HTTPS with the configured domain in the Thing Description', async () => {
+      const certificate = readFileSync(
+        new URL('./fixtures/localhost-cert.pem', import.meta.url),
+      );
+      const key = readFileSync(
+        new URL('./fixtures/localhost-key.pem', import.meta.url),
+      );
+      const secureServer = new ThingServer(
+        new Thing({ title: 'Secure Thing' }),
+        {
+          tls: { key, cert: certificate },
+          domain: 'thing.example.com',
+        },
+      );
+
+      secureServer.start(0);
+      try {
+        await once(secureServer.server, 'listening');
+        const address = secureServer.server.address();
+        assert.ok(address && typeof address !== 'string');
+
+        const response = await new Promise((resolve, reject) => {
+          const request = https.get(
+            `https://localhost:${address.port}/`,
+            // The test certificate is self-signed.
+            { rejectUnauthorized: false },
+            resolve,
+          );
+          request.on('error', reject);
+        });
+        const chunks = [];
+        for await (const chunk of response) {
+          chunks.push(chunk);
+        }
+
+        assert.equal(response.statusCode, 200);
+        assert.equal(
+          JSON.parse(Buffer.concat(chunks).toString()).base,
+          'https://thing.example.com/',
+        );
+      } finally {
+        secureServer.stop();
+      }
+    });
+
+    it('should continue serving HTTP when TLS options are omitted', async () => {
+      const httpServer = new ThingServer(new Thing({ title: 'HTTP Thing' }));
+      httpServer.start(0);
+      try {
+        await once(httpServer.server, 'listening');
+        const address = httpServer.server.address();
+        assert.ok(address && typeof address !== 'string');
+        const response = await fetch(`http://localhost:${address.port}/`);
+        assert.equal(response.status, 200);
+        assert.equal(
+          (await response.json()).base,
+          `http://localhost:${address.port}/`,
+        );
+      } finally {
+        httpServer.stop();
+      }
+    });
+
+    it('should reject incomplete TLS options', () => {
+      assert.throws(
+        () =>
+          new ThingServer(new Thing({ title: 'Invalid TLS Thing' }), {
+            tls: {},
+          }),
+        {
+          name: 'TypeError',
+          message:
+            'TLS options must include a private key and certificate or a PFX bundle',
+        },
+      );
+    });
   });
 
   describe('GET /', () => {

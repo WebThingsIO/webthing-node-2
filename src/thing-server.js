@@ -1,20 +1,36 @@
 import express from 'express';
+import { createServer } from 'node:https';
 
 /** @typedef {import('./thing.js').default} Thing */
 /** @typedef {express.Request} Request */
 /** @typedef {express.Response} Response */
+/** @typedef {import('node:https').ServerOptions} HttpsServerOptions */
+/** @typedef {{ tls?: HttpsServerOptions, domain?: string }} ThingServerOptions */
 
 class ThingServer {
   /**
    * Construct the Thing Server.
    *
    * @param {Thing} thing The Thing to serve.
+   * @param {ThingServerOptions} [options] Optional TLS and public domain settings.
    */
-  constructor(thing) {
+  constructor(thing, options = {}) {
     this.thing = thing;
+    this.tlsOptions = options.tls;
+    this.domain = options.domain;
+    if (
+      this.tlsOptions &&
+      !this.tlsOptions.pfx &&
+      !(this.tlsOptions.key && this.tlsOptions.cert)
+    ) {
+      throw new TypeError(
+        'TLS options must include a private key and certificate or a PFX bundle',
+      );
+    }
     this.app = express();
     // Use JSON middleware and allow bare primite values as valid JSON
     this.app.use(express.json({ strict: false }));
+    /** @type {import('node:net').Server | null} */
     this.server = null;
 
     this.app.get(
@@ -26,8 +42,9 @@ class ThingServer {
        * @param {Response} response
        */
       (request, response) => {
-        const host = request.headers.host;
-        response.json(this.thing.getThingDescription(host));
+        const host = this.domain ?? request.headers.host;
+        const protocol = request.secure ? 'https' : 'http';
+        response.json(this.thing.getThingDescription(host, protocol));
       },
     );
 
@@ -519,9 +536,18 @@ class ThingServer {
    * @param {number} port The TCP port number to listen on.
    */
   start(port) {
-    this.server = this.app.listen(port, () => {
-      console.log(`Web Thing being served on port ${port}`);
-    });
+    const onListening = () => {
+      const protocol = this.tlsOptions ? 'HTTPS' : 'HTTP';
+      console.log(`Web Thing being served over ${protocol} on port ${port}`);
+    };
+    if (this.tlsOptions) {
+      this.server = createServer(this.tlsOptions, this.app).listen(
+        port,
+        onListening,
+      );
+    } else {
+      this.server = this.app.listen(port, onListening);
+    }
   }
 
   /**

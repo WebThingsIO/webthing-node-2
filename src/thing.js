@@ -364,9 +364,10 @@ class Thing extends EventEmitter {
    * Get Thing Description.
    *
    * @param {string|undefined} host The host at which the Thing is being served.
+   * @param {'http'|'https'} [protocol] The protocol used to serve the Thing.
    * @returns {ThingDescription} A complete Thing Description for the Thing.
    */
-  getThingDescription(host) {
+  getThingDescription(host, protocol = 'http') {
     /**
      * @type {Record<string, PropertyDescription>}
      */
@@ -411,7 +412,7 @@ class Thing extends EventEmitter {
     // If a base argument is provided then use that, otherwise use the base provided in the
     // partial Thing Description.
     if (host) {
-      thingDescription.base = `http://${host}/`;
+      thingDescription.base = `${protocol}://${host}/`;
     } else if (this.base) {
       thingDescription.base = this.base.href;
     }
