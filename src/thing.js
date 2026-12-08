@@ -3,7 +3,7 @@ import PropertyAffordance from './property-affordance.js';
 import ActionAffordance from './action-affordance.js';
 import EventAffordance from './event-affordance.js';
 import { EventEmitter } from 'node:events';
-/** @import {SecurityScheme, PartialPropertyDescription, PropertyDescription,
+/** @import {SecuritySchemeDescription, PartialPropertyDescription, PropertyDescription,
  *    PartialActionDescription, ActionDescription, PartialThingDescription,
  *    PartialEventDescription, EventDescription, ThingDescription, ActionStatus} from "./types.js"
  */
@@ -49,7 +49,7 @@ class Thing extends EventEmitter {
   #lastEventTimestamp = 0;
 
   /**
-   * @type {Record<string, SecurityScheme>}
+   * @type {Record<string, SecuritySchemeDescription>}
    */
   securityDefinitions;
 

@@ -1,5 +1,5 @@
 /**
- * Security Scheme
+ * Security Scheme Description
  *
  * @typedef {{
  *   '@type'?: string|Array<string>,
@@ -12,7 +12,7 @@
  *   alg?: string,
  *   format?: string,
  *   in?: string,
- * }} SecurityScheme
+ * }} SecuritySchemeDescription
  */
 
 /**
@@ -171,7 +171,7 @@
  *   events?: Record<string, EventDescription>,
  *   forms?: Array<Form>,
  *   security: string|Array<string>,
- *   securityDefinitions: Record<string, SecurityScheme>
+ *   securityDefinitions: Record<string, SecuritySchemeDescription>
  * }} ThingDescription
  */
 
@@ -193,7 +193,7 @@
  *   events?: Record<string, PartialEventDescription>,
  *   forms?: Array<Form>,
  *   security?: string|Array<string>,
- *   securityDefinitions?: Record<string, SecurityScheme>
+ *   securityDefinitions?: Record<string, SecuritySchemeDescription>
  * }} PartialThingDescription
  */
 

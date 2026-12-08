@@ -1,26 +1,13 @@
 import express from 'express';
 import { createServer } from 'node:https';
-import { createLocalJWKSet, createRemoteJWKSet, errors, jwtVerify } from 'jose';
+import BearerSecurityScheme from './bearer-security-scheme.js';
+import SecurityScheme from './security-scheme.js';
 
 /** @typedef {import('./thing.js').default} Thing */
 /** @typedef {express.Request} Request */
 /** @typedef {express.Response} Response */
 /** @typedef {import('node:https').ServerOptions} HttpsServerOptions */
 /** @typedef {import('jose').JSONWebKeySet} JSONWebKeySet */
-const publicKeyJWTAlgorithms = new Set([
-  'ES256',
-  'ES384',
-  'ES512',
-  'EdDSA',
-  'Ed25519',
-  'PS256',
-  'PS384',
-  'PS512',
-  'RS256',
-  'RS384',
-  'RS512',
-]);
-
 /**
  * @typedef {{
  *   issuer: string|Array<string>,
@@ -36,130 +23,7 @@ const publicKeyJWTAlgorithms = new Set([
  *   jwt?: JWTVerificationOptions
  * }} ThingServerOptions
  */
-
-class JWTKeySourceError extends Error {
-  /**
-   * @param {unknown} cause
-   */
-  constructor(cause) {
-    super('Failed to resolve a JWT verification key', { cause });
-  }
-}
-
-/**
- * @param {JWTVerificationOptions} options
- * @param {string} algorithm
- * @returns {(token: string) => Promise<void>}
- */
-function createJWTVerifier(options, algorithm) {
-  /** @param {string|Array<string>} value */
-  const isNonEmptyValue = (value) =>
-    typeof value === 'string'
-      ? value.trim().length > 0
-      : Array.isArray(value) &&
-        value.length > 0 &&
-        value.every(
-          (item) => typeof item === 'string' && item.trim().length > 0,
-        );
-  if (!isNonEmptyValue(options.issuer) || !isNonEmptyValue(options.audience)) {
-    throw new TypeError('JWT options must include an issuer and audience');
-  }
-  if (!options.jwks && !options.jwksUri) {
-    throw new TypeError('JWT options must include a JWKS or JWKS URI');
-  }
-  if (
-    options.jwks &&
-    (!Array.isArray(options.jwks.keys) || options.jwks.keys.length === 0)
-  ) {
-    throw new TypeError('Static JWKS must include a non-empty keys array');
-  }
-  if (options.jwks?.keys.some((key) => !key || typeof key !== 'object')) {
-    throw new TypeError('Static JWKS must contain public JWK objects');
-  }
-  if (
-    options.jwks?.keys.some(
-      (key) =>
-        key.kty === 'oct' ||
-        'd' in key ||
-        'p' in key ||
-        'q' in key ||
-        'dp' in key ||
-        'dq' in key ||
-        'qi' in key ||
-        'oth' in key ||
-        'k' in key,
-    )
-  ) {
-    throw new TypeError('Static JWKS must contain public asymmetric keys');
-  }
-
-  const localKeySet = options.jwks
-    ? createLocalJWKSet(options.jwks)
-    : undefined;
-  const jwksUrl = options.jwksUri
-    ? options.jwksUri instanceof URL
-      ? options.jwksUri
-      : new URL(options.jwksUri)
-    : undefined;
-  if (
-    jwksUrl &&
-    jwksUrl.protocol !== 'https:' &&
-    !['localhost', '127.0.0.1', '[::1]'].includes(jwksUrl.hostname)
-  ) {
-    throw new TypeError('Remote JWKS URLs must use HTTPS');
-  }
-  if (jwksUrl && (jwksUrl.username || jwksUrl.password)) {
-    throw new TypeError('Remote JWKS URLs must not contain credentials');
-  }
-  const remoteKeySet = jwksUrl ? createRemoteJWKSet(jwksUrl) : undefined;
-
-  /**
-   * @param {import('jose').JWTHeaderParameters} protectedHeader
-   * @param {import('jose').FlattenedJWSInput} token
-   */
-  const getKey = async (protectedHeader, token) => {
-    if (localKeySet) {
-      try {
-        return await localKeySet(protectedHeader, token);
-      } catch (error) {
-        if (error instanceof errors.JWKSNoMatchingKey && remoteKeySet) {
-          // A static key miss can be satisfied by the remote JWKS.
-        } else if (error instanceof errors.JWKSNoMatchingKey) {
-          throw error;
-        } else {
-          throw new JWTKeySourceError(error);
-        }
-      }
-    }
-    if (remoteKeySet) {
-      try {
-        return await remoteKeySet(protectedHeader, token);
-      } catch (error) {
-        if (error instanceof errors.JWKSNoMatchingKey) {
-          throw error;
-        }
-        throw new JWTKeySourceError(error);
-      }
-    }
-    throw new errors.JWKSNoMatchingKey();
-  };
-
-  const verifyOptions = {
-    issuer: options.issuer,
-    audience: options.audience,
-    requiredClaims: ['exp'],
-    algorithms: [algorithm],
-  };
-
-  return async (token) => {
-    await jwtVerify(token, getKey, verifyOptions);
-  };
-}
-
 class ThingServer {
-  /** @type {((token: string) => Promise<void>)|undefined} */
-  #verifyJWT;
-
   /**
    * Construct the Thing Server.
    *
@@ -178,54 +42,37 @@ class ThingServer {
         'ThingServer supports one top-level security scheme at a time',
       );
     }
-    const securityScheme = thing.securityDefinitions[securityNames[0]];
-    if (!securityScheme) {
+    const securitySchemeDescription =
+      thing.securityDefinitions[securityNames[0]];
+    if (!securitySchemeDescription) {
       throw new TypeError(
         `Thing security scheme "${securityNames[0]}" is not defined`,
       );
     }
 
-    this.#verifyJWT = undefined;
-    if (securityScheme.scheme === 'bearer') {
-      if (securityScheme.format && securityScheme.format !== 'jwt') {
-        throw new TypeError('ThingServer only supports bearer JWT tokens');
-      }
-      if (securityScheme.in && securityScheme.in !== 'header') {
-        throw new TypeError(
-          'ThingServer bearer JWTs must be provided in the Authorization header',
+    /** @type {SecurityScheme} */
+    let securityScheme;
+    switch (securitySchemeDescription.scheme) {
+      case 'nosec':
+        if (options.jwt) {
+          throw new TypeError(
+            'JWT verification options require a bearer security scheme',
+          );
+        }
+        securityScheme = new SecurityScheme(securitySchemeDescription);
+        break;
+      case 'bearer':
+        securityScheme = new BearerSecurityScheme(
+          securitySchemeDescription,
+          options.jwt,
         );
-      }
-      if (
-        securityScheme.name &&
-        securityScheme.name.toLowerCase() !== 'authorization'
-      ) {
+        break;
+      default:
         throw new TypeError(
-          'ThingServer bearer JWTs must use the Authorization header',
+          `ThingServer does not support the "${securitySchemeDescription.scheme}" security scheme`,
         );
-      }
-      if (!options.jwt) {
-        throw new TypeError(
-          'JWT verification options are required for bearer security',
-        );
-      }
-      const algorithm = securityScheme.alg ?? 'ES256';
-      if (!publicKeyJWTAlgorithms.has(algorithm)) {
-        throw new TypeError(
-          'ThingServer only supports signed JWTs using asymmetric algorithms',
-        );
-      }
-      this.#verifyJWT = createJWTVerifier(options.jwt, algorithm);
-    } else if (securityScheme.scheme === 'nosec') {
-      if (options.jwt) {
-        throw new TypeError(
-          'JWT verification options require a bearer security scheme',
-        );
-      }
-    } else {
-      throw new TypeError(
-        `ThingServer does not support the "${securityScheme.scheme}" security scheme`,
-      );
     }
+    this.securityScheme = securityScheme;
 
     if (
       this.tlsOptions &&
@@ -255,47 +102,7 @@ class ThingServer {
       },
     );
 
-    if (this.#verifyJWT) {
-      const verifyJWT = this.#verifyJWT;
-      this.app.use(
-        /**
-         * Authenticate requests to Thing interaction endpoints.
-         *
-         * @param {Request} request
-         * @param {Response} response
-         * @param {import('express').NextFunction} next
-         */
-        async (request, response, next) => {
-          const authorization = request.get('authorization');
-          const match = authorization?.match(/^Bearer\s+(\S+)$/i);
-          if (!match) {
-            response.set('WWW-Authenticate', 'Bearer').status(401).send();
-            return;
-          }
-
-          try {
-            await verifyJWT(match[1]);
-          } catch (error) {
-            if (error instanceof JWTKeySourceError) {
-              console.error('Error verifying bearer JWT:', error.cause);
-              response.status(503).send();
-              return;
-            }
-            if (
-              error instanceof errors.JOSEError &&
-              !(error instanceof errors.JWKSTimeout)
-            ) {
-              response.set('WWW-Authenticate', 'Bearer').status(401).send();
-              return;
-            }
-            console.error('Error verifying bearer JWT:', error);
-            response.status(503).send();
-            return;
-          }
-          next();
-        },
-      );
-    }
+    this.app.use(this.securityScheme.createMiddleware());
 
     // Parse request bodies only after authenticating protected requests.
     this.app.use(express.json({ strict: false }));
