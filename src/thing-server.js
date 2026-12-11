@@ -4,8 +4,6 @@ import NoSecurityScheme from './no-security-scheme.js';
 import BasicSecurityScheme from './basic-security-scheme.js';
 import BearerSecurityScheme from './bearer-security-scheme.js';
 
-
-
 /** @typedef {express.Request} Request */
 /** @typedef {express.Response} Response */
 /** @typedef {import('node:https').ServerOptions} HttpsServerOptions */

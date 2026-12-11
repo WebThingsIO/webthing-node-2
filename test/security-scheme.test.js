@@ -192,7 +192,6 @@ describe('Basic security', () => {
   });
 });
 
-
 describe('Bearer JWT security', () => {
   it('preserves the supplied security definition in the Thing Description', () => {
     const thing = createBearerThing();
