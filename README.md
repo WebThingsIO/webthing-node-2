@@ -1,8 +1,8 @@
-# webthing-node-2
+# webthing
 
 Node.js implementation of a [W3C WoT](https://www.w3.org/WoT/) Web Thing.
 
-This is a work-in-progress pure Node.js replacement for the webthing-node library which will implement the [W3C WoT Thing Description](https://www.w3.org/TR/wot-thing-description/), [W3C WoT Discovery](https://www.w3.org/TR/wot-discovery/) and ([proposed](https://lists.w3.org/Archives/Public/public-web-thing-protocol/2026Mar/0001.html)) W3C WoT Thing Protocol specifications.
+This is a work-in-progress pure Node.js replacement for the [WebThingsIO/webthing-node](https://github.com/WebThingsIO/webthing-node) library which will implement the W3C [WoT Thing Description](https://www.w3.org/TR/wot-thing-description/), [WoT Discovery](https://www.w3.org/TR/wot-discovery/) and [Web Thing Protocol](https://w3c.github.io/web-thing-protocol/) specifications.
 
 ## Example Web Thing
 
@@ -12,7 +12,7 @@ To run an example web thing representing a lamp:
 
 ## Create Your Own Web Thing
 
-Import the webthing library:
+Import the webthing library (once published):
 
 ```javascript
 import { Thing, ThingServer } from 'webthing';
